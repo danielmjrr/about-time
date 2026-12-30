@@ -95,7 +95,9 @@ assert.equal(cents(1.005), 1.01); // 1.005 * 100 is 100.49999999999999 in floats
 assert.equal(cents(-1.005), -1.01);
 for (const [i, o] of [["1 234,50", 1234.5], ["12", 12], ["", null], ["1,234.50", undefined], ["abc", undefined]]) assert.equal(parseNumber(i), o, i);
 assert.equal(nextNumber(["2026009"]), "2026010");
-assert.equal(nextNumber(["2026002", "", "2026001"]), "2026003"); // the highest, not the last
+assert.equal(nextNumber(["2026002", "", "2026001"]), "2026003"); // 001 came back last through Undo
+assert.equal(nextNumber(["FV-09", "2027001"]), "2027002"); // a new series goes on
+assert.equal(nextNumber(["2026007", "PRO"]), "2026008");
 assert.equal(nextNumber(["FV-9", "FV-10"]), "FV-11");
 assert.equal(nextNumber([], 2026), "2026001");
 

@@ -154,11 +154,14 @@ export function parseNumber(text) {
   return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : undefined;
 }
 
-// One above the highest number in use: "2026009" -> "2026010", "FV-09" -> "FV-10". The first one is the year and 001.
+// Follows the number of the last invoice and skips used ones: "2026009" -> "2026010", "FV-09" -> "FV-10".
+// The first one is the year and 001.
 export function nextNumber(used, year) {
-  const last = used.filter(Boolean).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
-  if (!last) return `${year}001`;
-  return last.replace(/\d+$/, (n) => String(Number(n) + 1).padStart(n.length, "0"));
+  let next = used.filter((n) => /\d$/.test(n)).at(-1);
+  if (!next) return `${year}001`;
+  do next = next.replace(/\d+$/, (n) => String(Number(n) + 1).padStart(n.length, "0"));
+  while (used.includes(next));
+  return next;
 }
 
 // Invoice lines from hours per client, as totals() returns them. Man-days: one line for all clients together.
