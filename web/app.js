@@ -1,7 +1,7 @@
 import {
   parseDuration, fmtHours, iso, fromIso, addDays, weekStart, monthGrid,
   totals, earnings, durationFromTimes, weekdaysInMonth, weekWorkdaysInMonth, remoteShare, daysOff, FULL_DAY, normalizeTime, nextQuarter,
-  esc, parseNumber, nextNumber, invoiceItems, invoiceTotals, invoiceMissing,
+  esc, entryType, parseNumber, nextNumber, invoiceItems, invoiceTotals, invoiceMissing,
 } from "./lib.js";
 
 const PRESETS = ["#2F6FED", "#12A594", "#7C5CFF", "#E5A00D", "#D6457A", "#3AA55A", "#0EA5E9", "#F06B2C", "#9A6B3F", "#64748B"];
@@ -12,14 +12,14 @@ const fmtDate = (d, opts) => new Intl.DateTimeFormat(undefined, opts).format(d);
 const money = (n) => new Intl.NumberFormat(undefined, { style: "currency", currency: currency(), maximumFractionDigits: 0 }).format(n);
 // Leave is stored as an entry with this pseudo client. It never counts toward work totals or targets.
 const LEAVE = { id: "leave", name: "On Leave", color: "#8a93a6" };
-const isLeave = (e) => e.clientId === LEAVE.id;
+const isLeave = (e) => entryType(e, db.clients) === "leave";
 // Personal projects are clients with personal: true. Their hours show on the calendar and in the legend,
 // but never count toward totals, targets, earnings, the remote share or invoices.
-const isPersonal = (e) => !!client(e.clientId).personal;
+const isPersonal = (e) => entryType(e, db.clients) === "personal";
 const isWork = (e) => !isLeave(e) && !isPersonal(e);
 // Unbilled work is extra time. It shows on the calendar but stays out of the totals. Older entries have no flag and are billable.
-const isBilled = (e) => isWork(e) && e.billable !== false;
-const isUnbilled = (e) => isWork(e) && e.billable === false;
+const isBilled = (e) => entryType(e, db.clients) === "billable";
+const isUnbilled = (e) => entryType(e, db.clients) === "unbilled";
 const isDayOff = (e) => FULL_DAY.includes(e.leaveType); // a whole day, shown and counted with no hours
 // Tint and count word for each full-day leave type.
 const DAY_OFF = { holiday: { color: "#d08a0e", noun: "holiday" }, vacation: { color: "#1f93b8", noun: "vacation day" }, sick: { color: "#c8507a", noun: "sick day" } };
@@ -427,10 +427,12 @@ function sheetHtml() {
   const head = drawerHead("Timesheet", { months: true }) + `<p class="d-sub">${monthName()}</p>`;
   const c = client(drawer.clientId);
   if (!c.id) return `${head}<p class="hint">Add a client first, then log time for it.</p><p><button class="btn primary" data-act="openClients">Add clients</button></p>`;
-  const hours = totals(db.entries.filter((e) => e.clientId === c.id && (c.personal || isBilled(e))), ...monthRange(view)).sum;
+  const month = totals(db.entries.filter((e) => isBilled(e) || isPersonal(e)), ...monthRange(view)).rows;
+  const hoursOf = (x) => month.find((r) => r.clientId === x.id)?.hours || 0;
+  const hours = hoursOf(c);
   return `${head}
     <fieldset class="chips"><legend class="lbl">Client or project</legend>
-      ${db.clients.filter((x) => !x.archived || x.id === c.id).map((x) => `<label class="chip" style="--c:${x.color}"><input type="radio" name="sheetClient" value="${x.id}" ${x.id === c.id ? "checked" : ""}><span>${esc(x.name)}</span></label>`).join("")}
+      ${db.clients.filter((x) => !x.archived || x.id === c.id || hoursOf(x)).map((x) => `<label class="chip" style="--c:${x.color}"><input type="radio" name="sheetClient" value="${x.id}" ${x.id === c.id ? "checked" : ""}><span>${esc(x.name)}</span></label>`).join("")}
     </fieldset>
     <p class="d-figure"><b>${fmtHours(hours)}</b> ${manDays(hours).toLocaleString()} man-days</p>
     ${bound("settings.person", "Your full name")}
@@ -526,7 +528,7 @@ function createInvoice(customerId) {
   const c = db.customers.find((x) => x.id === customerId);
   const issued = lastDay(view);
   const inv = {
-    id: crypto.randomUUID(), customerId, month: monthKey(), number: nextNumber(db.invoices.filter((x) => x.number).at(-1)?.number, view.getFullYear()),
+    id: crypto.randomUUID(), customerId, month: monthKey(), number: nextNumber(db.invoices.map((x) => x.number), view.getFullYear()),
     issued, delivered: issued, due: iso(addDays(fromIso(issued), c.paymentDays ?? 30)), order: c.order || "", note: "",
     currency: currency(), items: itemsFor(c, monthKey()), sent: false,
   };
@@ -582,7 +584,8 @@ function closeDrawer() {
   openPalette = null;
   $("#drawer").classList.remove("open");
   $("#scrim").hidden = true;
-  returnFocus?.focus?.();
+  // The calendar may have been drawn again: then the same day is a new button.
+  (returnFocus?.isConnected ? returnFocus : $(`[data-date="${returnFocus?.dataset.date}"]`))?.focus();
 }
 
 function openDay(date) {
@@ -720,8 +723,10 @@ function updateClient(id, field, value) {
     if (!value.trim()) return renderDrawer();
     c.name = value.trim();
   } else if (field === "rate") {
-    const n = parseFloat(value.replace(",", "."));
-    c.rate = n > 0 ? n : null;
+    const n = parseNumber(value);
+    if (n === undefined || n < 0) toast("Enter a number, for example 1234.50.");
+    else c.rate = n || null;
+    $(`[data-id="${id}"] [data-field=rate]`).value = c.rate ?? "";
   } else {
     c[field] = value;
   }
@@ -774,7 +779,7 @@ document.addEventListener("click", (ev) => {
   switch (t.dataset.act) {
     case "openClients": return openDrawer({ kind: "clients" }), $("#newClient").focus();
     case "close": return closeDrawer();
-    case "openSheet": return openDrawer({ kind: "sheet", clientId: db.clients.find((x) => !x.archived)?.id });
+    case "openSheet": return openDrawer({ kind: "sheet", clientId: (db.clients.find((x) => !x.archived) || db.clients[0])?.id });
     case "openInvoices": return openDrawer({ kind: "invoices" });
     case "openSupplier": return openDrawer({ kind: "supplier" });
     case "addCustomer": {
@@ -785,6 +790,8 @@ document.addEventListener("click", (ev) => {
     }
     case "deleteCustomer":
       db.customers = db.customers.filter((x) => x.id !== drawer.id);
+      lastDeleted = null; // Undo must not bring back an invoice of this customer
+      $("#toast").hidden = true;
       persist();
       return openDrawer({ kind: "invoices" });
     // Both read the saved file, so the last change must be on disk first.

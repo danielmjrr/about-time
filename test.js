@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseDuration as p, fmtHours, monthGrid, weekStart, iso, totals, earnings, durationFromTimes, weekdaysInMonth, weekWorkdaysInMonth, remoteShare, daysOff, normalizeTime, nextQuarter, cents, parseNumber, nextNumber, invoiceItems, invoiceTotals, invoiceMissing } from "./web/lib.js";
+import { parseDuration as p, fmtHours, monthGrid, weekStart, iso, totals, earnings, durationFromTimes, weekdaysInMonth, weekWorkdaysInMonth, remoteShare, daysOff, normalizeTime, nextQuarter, entryType, cents, parseNumber, nextNumber, invoiceItems, invoiceTotals, invoiceMissing } from "./web/lib.js";
 
 assert.equal(p("2"), 2);
 assert.equal(p("1.5"), 1.5);
@@ -84,13 +84,20 @@ assert.equal(nextQuarter(new Date(2026, 9, 22, 16, 13)), "16:15");
 assert.equal(nextQuarter(new Date(2026, 9, 22, 16, 15)), "16:15");
 assert.equal(nextQuarter(new Date(2026, 9, 22, 23, 58)), "23:45");
 
+const kinds = [{ id: "a" }, { id: "p", personal: true }];
+assert.deepEqual(
+  [{ clientId: "a" }, { clientId: "a", billable: true }, { clientId: "a", billable: false }, { clientId: "p" }, { clientId: "p", billable: true }, { clientId: "leave" }].map((e) => entryType(e, kinds)),
+  ["billable", "billable", "unbilled", "personal", "personal", "leave"],
+);
+
 // Invoices
 assert.equal(cents(1.005), 1.01); // 1.005 * 100 is 100.49999999999999 in floats
 assert.equal(cents(-1.005), -1.01);
 for (const [i, o] of [["1 234,50", 1234.5], ["12", 12], ["", null], ["1,234.50", undefined], ["abc", undefined]]) assert.equal(parseNumber(i), o, i);
-assert.equal(nextNumber("2026009"), "2026010");
-assert.equal(nextNumber("FV-09"), "FV-10");
-assert.equal(nextNumber(undefined, 2026), "2026001");
+assert.equal(nextNumber(["2026009"]), "2026010");
+assert.equal(nextNumber(["2026002", "", "2026001"]), "2026003"); // the highest, not the last
+assert.equal(nextNumber(["FV-9", "FV-10"]), "FV-11");
+assert.equal(nextNumber([], 2026), "2026001");
 
 const rated = [{ id: "a", name: "A", rate: 40 }, { id: "b", name: "B", rate: 50 }];
 const hours = [{ clientId: "a", hours: 100 }, { clientId: "b", hours: 82 }];

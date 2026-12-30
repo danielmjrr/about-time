@@ -1,10 +1,20 @@
 """Tests for abouttime.py. Run: python3 test_abouttime.py"""
 import datetime
+import http.client
+import http.server
 import io
+import json
+import os
+import tempfile
+import threading
 import xml.dom.minidom
 import zipfile
 
+TMP = tempfile.TemporaryDirectory()
+os.environ["ABOUTTIME_DATA_DIR"] = TMP.name  # before the import, so a test never reads the real data
+
 import abouttime as a
+import server
 
 DOC = {
     "clients": [
@@ -54,5 +64,30 @@ for bad in (lambda: a.find_client(DOC, "Acmee"), lambda: a.days(DOC, "2026-13"),
     except ValueError:
         continue
     raise AssertionError("bad input was accepted")
+
+# Half cents round up, as on an invoice. In floats, 1.25 * 33.3 is 41.62499999999999.
+assert a.amount(1.25, 33.3) == 41.63 and a.amount(0.25, 10.02) == 2.51
+
+# The download over HTTP
+with open(a.DATA, "w", encoding="utf-8") as f:
+    json.dump(DOC, f)
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+server.ALLOWED_HOSTS = {f"127.0.0.1:{srv.server_port}"}
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+def get(path, headers={}):
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+    c.request("GET", path, headers=headers)
+    r = c.getresponse()
+    return r.status, r.getheader("Content-Disposition"), r.read()
+
+
+status, name, body = get("/api/timesheet?month=2026-11&client=a")
+assert status == 200 and name.endswith("Jana%20Nov%C3%A1%20-%202026-11%20-%20Acme.xlsx")
+assert zipfile.ZipFile(io.BytesIO(body)).read("xl/worksheets/sheet1.xml").decode() == sheet
+assert get("/api/timesheet?month=2026-11&client=nobody")[0] == 400
+assert get("/api/timesheet?client=a")[0] == 400
+assert get("/api/timesheet?month=2026-11&client=a", {"Host": "evil.example"})[0] == 403
 
 print("ok")

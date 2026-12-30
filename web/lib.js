@@ -1,5 +1,12 @@
 // Pure helpers, shared by the page and by test.js.
 
+// What an entry counts as. Only billable hours reach totals, earnings and invoices. abouttime.py has the same rule.
+export function entryType(e, clients) {
+  if (e.clientId === "leave") return "leave";
+  if (clients.find((c) => c.id === e.clientId)?.personal) return "personal";
+  return e.billable === false ? "unbilled" : "billable"; // entries from before the flag have none and are billable
+}
+
 // Accepts "2", "1.5", "1,5", "1:30", "90m", "2h", "1h30", "1h 30m". Returns hours or null.
 export function parseDuration(text) {
   const s = String(text).trim().toLowerCase().replace(",", ".");
@@ -147,8 +154,9 @@ export function parseNumber(text) {
   return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : undefined;
 }
 
-// "2026009" -> "2026010", "FV-09" -> "FV-10". The first invoice of all is the year and 001.
-export function nextNumber(last, year) {
+// One above the highest number in use: "2026009" -> "2026010", "FV-09" -> "FV-10". The first one is the year and 001.
+export function nextNumber(used, year) {
+  const last = used.filter(Boolean).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
   if (!last) return `${year}001`;
   return last.replace(/\d+$/, (n) => String(Number(n) + 1).padStart(n.length, "0"));
 }

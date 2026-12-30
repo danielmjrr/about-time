@@ -59,7 +59,7 @@ The month is this month by default. The output is tab-separated. Add `--json` fo
 ## Change the app
 
 - Run the tests with `npm test`.
-- After you edit `server.py`, `abouttime.py` or `web/`, run `./make-app.sh` again. The Dock app uses its own copy of these files.
+- After you edit `server.py`, `abouttime.py` or `web/`, run `./make-app.sh` again, then stop the server. The Dock app uses its own copy of these files, and the next click starts the new one.
 - After you move this folder, run `./make-app.sh`, then add `About Time.app` to the Dock again.
 - To stop the server, run `pkill -f "About Time.app/Contents/Resources/server.py"`.
 - To release a version, change `version` in `package.json`. Then tag the commit as `vX.Y.Z` and publish a GitHub release for that tag.

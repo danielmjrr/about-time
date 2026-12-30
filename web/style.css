@@ -218,7 +218,8 @@ a.btn.primary { color: var(--surface); }
   visibility: hidden;
   transition: transform 0.22s ease, visibility 0.22s;
 }
-.drawer.open { transform: none; visibility: visible; }
+/* Visible at once: a hidden drawer cannot take the focus. */
+.drawer.open { transform: none; visibility: visible; transition: transform 0.22s ease; }
 .d-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .d-head h2 { flex: 1; margin: 0; font: 600 25px/1.15 var(--display); }
 .d-sub { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
@@ -401,8 +402,7 @@ a.btn.primary { color: var(--surface); }
   .pill { padding: 3px; }
   .pill .name, .pill b, .sum, .off-tag span { display: none; }
   .pills { flex-direction: row; flex-wrap: wrap; }
-  .client-row { grid-template-columns: 30px 1fr 70px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .drawer { transition: none; }
+  .drawer, .drawer.open { transition: none; }
 }

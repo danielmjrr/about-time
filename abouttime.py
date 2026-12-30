@@ -13,6 +13,7 @@ billable, unbilled, personal or leave.
 import argparse
 import calendar
 import datetime
+import decimal
 import io
 import json
 import os
@@ -40,6 +41,12 @@ def number(x):
     """Drops float noise from added minutes. Whole numbers become int."""
     x = round(x, 4)
     return int(x) if x == int(x) else x
+
+
+def amount(hours, rate):
+    """Hours x rate in cents, half away from zero, the same as on an invoice."""
+    exact = decimal.Decimal(str(number(hours))) * decimal.Decimal(str(rate))
+    return float(exact.quantize(decimal.Decimal("0.01"), decimal.ROUND_HALF_UP))
 
 
 def check_month(month):
@@ -110,7 +117,7 @@ def summary(doc, month, clients=()):
     for (cid, name, kind), h in hours.items():
         rate = rates.get(cid) if kind == "billable" else None
         out.append({"client": name, "type": kind, "days": logged[cid, name, kind], "hours": number(h),
-                    "man_days": number(h / hours_per_day(doc)), "rate": rate, "amount": round(h * rate, 2) if rate else None})
+                    "man_days": number(h / hours_per_day(doc)), "rate": rate, "amount": amount(h, rate) if rate else None})
     return out
 
 
