@@ -1,1 +1,1 @@
-{ "type": "module", "private": true, "version": "1.0.0", "scripts": { "test": "node test.js" } }
+{ "type": "module", "private": true, "version": "1.0.0", "scripts": { "test": "node test.js && python3 test_abouttime.py" } }

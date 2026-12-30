@@ -13,6 +13,10 @@ A free and open source billable-hours tracker for contractors, with multi-client
 - Log leave: sick, holiday (a public holiday), vacation or other. Sick, holiday and vacation take the whole day: the calendar fills the day with a colored stripe. Work you log on that day still shows and counts. A holiday is not a workday.
 - The target is one man-day for each workday. A public holiday comes off the target. Sick, vacation and other leave stay in the target and fill the bar with a striped part.
 - Totals for the week and the month: hours against a target, man-days, earnings and the remote share.
+- Personal projects. Log time on your own work next to client work. It shows on the calendar and in the totals legend, but never counts toward hours, the target, earnings or invoices.
+- A timesheet for each client or project and month, as an `.xlsx` file: one row per day, with totals in hours and man-days.
+- Invoices from your logged hours, in English or Slovak. One customer can cover the hours of several clients, billed in man-days or hours. Print one or save it as a PDF from the browser. Mark it as sent to lock it.
+- A command line tool that reads your hours, for scripts and AI agents.
 - An hourly rate for each client, and one currency for all rates. All currencies are supported: the list holds every ISO 4217 code that your browser knows. Archive a client to hide it but keep its hours.
 
 ## Requirements
@@ -33,6 +37,19 @@ Click **About Time** in the Dock. The first click starts a local server on `http
 
 To use it without the Dock app, run `python3 server.py`, then open `http://localhost:47890`.
 
+## Command line
+
+`abouttime.py` reads the data file and never changes it. It works while the app is closed.
+
+```
+python3 abouttime.py summary --month 2026-11                       # hours, man-days and amount per client
+python3 abouttime.py days --month 2026-11 --client Northwind       # hours and notes per day
+python3 abouttime.py timesheet --month 2026-11 --client Northwind  # writes the .xlsx, never over an existing file
+python3 abouttime.py clients
+```
+
+The month is this month by default. The output is tab-separated. Add `--json` for JSON. A copy of the tool is in the Dock app, at `About Time.app/Contents/Resources/abouttime.py`.
+
 ## Files
 
 - Data: `~/Library/Application Support/AboutTime/data.json`
@@ -41,8 +58,8 @@ To use it without the Dock app, run `python3 server.py`, then open `http://local
 
 ## Change the app
 
-- Run the tests with `node test.js`.
-- After you edit `server.py` or `web/`, run `./make-app.sh` again. The Dock app uses its own copy of these files.
+- Run the tests with `npm test`.
+- After you edit `server.py`, `abouttime.py` or `web/`, run `./make-app.sh` again. The Dock app uses its own copy of these files.
 - After you move this folder, run `./make-app.sh`, then add `About Time.app` to the Dock again.
 - To stop the server, run `pkill -f "About Time.app/Contents/Resources/server.py"`.
 - To release a version, change `version` in `package.json`. Then tag the commit as `vX.Y.Z` and publish a GitHub release for that tag.

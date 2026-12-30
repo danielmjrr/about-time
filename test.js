@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseDuration as p, fmtHours, monthGrid, weekStart, iso, totals, earnings, durationFromTimes, weekdaysInMonth, weekWorkdaysInMonth, remoteShare, daysOff, normalizeTime, nextQuarter } from "./web/lib.js";
+import { parseDuration as p, fmtHours, monthGrid, weekStart, iso, totals, earnings, durationFromTimes, weekdaysInMonth, weekWorkdaysInMonth, remoteShare, daysOff, normalizeTime, nextQuarter, cents, parseNumber, nextNumber, invoiceItems, invoiceTotals, invoiceMissing } from "./web/lib.js";
 
 assert.equal(p("2"), 2);
 assert.equal(p("1.5"), 1.5);
@@ -83,5 +83,27 @@ for (const [i, o] of [["9", "09:00"], ["930", "09:30"], ["9:30", "09:30"], ["17.
 assert.equal(nextQuarter(new Date(2026, 9, 22, 16, 13)), "16:15");
 assert.equal(nextQuarter(new Date(2026, 9, 22, 16, 15)), "16:15");
 assert.equal(nextQuarter(new Date(2026, 9, 22, 23, 58)), "23:45");
+
+// Invoices
+assert.equal(cents(1.005), 1.01); // 1.005 * 100 is 100.49999999999999 in floats
+assert.equal(cents(-1.005), -1.01);
+for (const [i, o] of [["1 234,50", 1234.5], ["12", 12], ["", null], ["1,234.50", undefined], ["abc", undefined]]) assert.equal(parseNumber(i), o, i);
+assert.equal(nextNumber("2026009"), "2026010");
+assert.equal(nextNumber("FV-09"), "FV-10");
+assert.equal(nextNumber(undefined, 2026), "2026001");
+
+const rated = [{ id: "a", name: "A", rate: 40 }, { id: "b", name: "B", rate: 50 }];
+const hours = [{ clientId: "a", hours: 100 }, { clientId: "b", hours: 82 }];
+assert.deepEqual(invoiceItems({ unit: "MD", rate: 300, item: "Work" }, hours, rated, 8), [{ text: "Work", qty: 22.75, unit: "MD", price: 300 }]);
+assert.deepEqual(invoiceItems({ unit: "h", item: "Work" }, hours, rated, 8).map((i) => [i.text, i.qty, i.price]), [["Work – A", 100, 40], ["Work – B", 82, 50]]);
+assert.deepEqual(invoiceItems({ unit: "h", item: "Work" }, hours, rated.map((c) => ({ ...c, rate: 40 })), 8), [{ text: "Work", qty: 182, unit: "h", price: 40 }]);
+assert.deepEqual(invoiceTotals([{ qty: 22.75, price: 300 }, { qty: 1, price: 0.99 }], 23), { lines: [6825, 0.99], base: 6825.99, vat: 1569.98, total: 8395.97 });
+assert.equal(invoiceTotals([{ qty: 2, price: 10 }], null).total, 20);
+
+const inv = { id: "1", number: "1", issued: "2026-11-30", delivered: "2026-11-30", due: "2026-12-30", items: [{ text: "Work", qty: 1, price: 1 }] };
+const party = { name: "N", address: "A", iban: "I" };
+assert.deepEqual(invoiceMissing(inv, party, { ...party, lang: "en" }, [inv]), []);
+assert.deepEqual(invoiceMissing(inv, party, { ...party, lang: "en" }, [inv, { id: "2", number: "1" }]), ["a number that is not used yet"]);
+assert.equal(invoiceMissing(inv, party, { ...party, lang: "sk" }, [inv]).length, 5); // both company ids, both tax ids, the register
 
 console.log("ok");

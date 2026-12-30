@@ -132,3 +132,56 @@ export function nextQuarter(d) {
   const q = Math.min(Math.ceil((d.getHours() * 60 + d.getMinutes()) / 15), 95);
   return `${String(q >> 2).padStart(2, "0")}:${String((q % 4) * 15).padStart(2, "0")}`;
 }
+
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// ---- invoices ----
+
+// Rounds to cents, half away from zero. toPrecision drops float noise: 1.005 * 100 is 100.49999999999999.
+export const cents = (n) => (Math.sign(n) * Math.round(Number((Math.abs(n) * 100).toPrecision(12)))) / 100;
+
+// "1 234,50" -> 1234.5, "" -> null. Undefined when it is not a number, so "1,234.50" is never read as 1.234.
+export function parseNumber(text) {
+  const s = String(text).replace(/\s/g, "").replace(",", ".");
+  if (!s) return null;
+  return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : undefined;
+}
+
+// "2026009" -> "2026010", "FV-09" -> "FV-10". The first invoice of all is the year and 001.
+export function nextNumber(last, year) {
+  if (!last) return `${year}001`;
+  return last.replace(/\d+$/, (n) => String(Number(n) + 1).padStart(n.length, "0"));
+}
+
+// Invoice lines from hours per client, as totals() returns them. Man-days: one line for all clients together.
+// Hours: one line, or one per client when their rates differ.
+export function invoiceItems(customer, rows, clients, hoursPerDay) {
+  const qty = (h) => Math.round(h * 1e4) / 1e4;
+  const text = customer.item || "";
+  const all = qty(rows.reduce((a, r) => a + r.hours, 0));
+  if (customer.unit !== "h") return [{ text, qty: qty(all / hoursPerDay), unit: "MD", price: customer.rate ?? null }];
+  const of = (r) => clients.find((c) => c.id === r.clientId);
+  const rates = new Set(rows.map((r) => of(r)?.rate ?? null));
+  if (rates.size < 2) return [{ text, qty: all, unit: "h", price: [...rates][0] ?? null }];
+  return rows.map((r) => ({ text: [text, of(r).name].filter(Boolean).join(" – "), qty: qty(r.hours), unit: "h", price: of(r).rate ?? null }));
+}
+
+export function invoiceTotals(items, vatRate) {
+  const lines = items.map((i) => cents((i.qty || 0) * (i.price || 0)));
+  const base = cents(lines.reduce((a, x) => a + x, 0));
+  const vat = cents((base * (vatRate || 0)) / 100);
+  return { lines, base, vat, total: cents(base + vat) };
+}
+
+// Names of the fields an invoice still needs. A Slovak invoice also needs the company ids and the register entry.
+export function invoiceMissing(inv, supplier, customer, invoices) {
+  const sk = customer.lang === "sk";
+  const need = (obj, who, fields) => fields.filter(([k]) => !obj[k]).map(([, label]) => `${who} ${label}`);
+  return [
+    ...need(inv, "invoice", [["number", "number"], ["issued", "issue date"], ["delivered", "delivery date"], ["due", "due date"]]),
+    ...(inv.number && invoices.some((x) => x.id !== inv.id && x.number === inv.number) ? ["a number that is not used yet"] : []),
+    ...need(supplier, "your", [["name", "name"], ["address", "address"], ["iban", "IBAN"], ...(sk ? [["ico", "company ID"], ["dic", "tax ID"], ["register", "register entry"]] : []), ...(supplier.vatRate ? [["icdph", "VAT ID"]] : [])]),
+    ...need(customer, "customer", [["name", "name"], ["address", "address"], ...(sk ? [["ico", "company ID"], ["dic", "tax ID"]] : [])]),
+    ...(inv.items.every((i) => i.text && i.qty && i.price) ? [] : ["text, quantity and price on every line"]),
+  ];
+}

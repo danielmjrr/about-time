@@ -1,18 +1,22 @@
 import {
   parseDuration, fmtHours, iso, fromIso, addDays, weekStart, monthGrid,
   totals, earnings, durationFromTimes, weekdaysInMonth, weekWorkdaysInMonth, remoteShare, daysOff, FULL_DAY, normalizeTime, nextQuarter,
+  esc, parseNumber, nextNumber, invoiceItems, invoiceTotals, invoiceMissing,
 } from "./lib.js";
 
 const PRESETS = ["#2F6FED", "#12A594", "#7C5CFF", "#E5A00D", "#D6457A", "#3AA55A", "#0EA5E9", "#F06B2C", "#9A6B3F", "#64748B"];
 const CURRENCIES = Intl.supportedValuesOf("currency"); // every ISO 4217 code the browser knows
 
 const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmtDate = (d, opts) => new Intl.DateTimeFormat(undefined, opts).format(d);
 const money = (n) => new Intl.NumberFormat(undefined, { style: "currency", currency: currency(), maximumFractionDigits: 0 }).format(n);
 // Leave is stored as an entry with this pseudo client. It never counts toward work totals or targets.
 const LEAVE = { id: "leave", name: "On Leave", color: "#8a93a6" };
-const isWork = (e) => e.clientId !== LEAVE.id;
+const isLeave = (e) => e.clientId === LEAVE.id;
+// Personal projects are clients with personal: true. Their hours show on the calendar and in the legend,
+// but never count toward totals, targets, earnings, the remote share or invoices.
+const isPersonal = (e) => !!client(e.clientId).personal;
+const isWork = (e) => !isLeave(e) && !isPersonal(e);
 // Unbilled work is extra time. It shows on the calendar but stays out of the totals. Older entries have no flag and are billable.
 const isBilled = (e) => isWork(e) && e.billable !== false;
 const isUnbilled = (e) => isWork(e) && e.billable === false;
@@ -32,7 +36,9 @@ const timeField = (id, label, value) => `<div class="field tp"><label for="${id}
   <input id="${id}" autocomplete="off" inputmode="numeric" placeholder="09:00" aria-haspopup="listbox" value="${value}"><div class="tlist" role="listbox" tabindex="-1" hidden></div></div>`;
 const QUICK = [[0.5, "30m"], [1, "1h"], [2, "2h"], [4, "4h"], [8, "8h"]];
 const labelOf = (list, v) => list.find((x) => x[0] === v)?.[1];
-const entryName = (e) => (isWork(e) ? client(e.clientId).name : labelOf(LEAVE_TYPES, e.leaveType) || LEAVE.name);
+const entryName = (e) => (isLeave(e) ? labelOf(LEAVE_TYPES, e.leaveType) || LEAVE.name : client(e.clientId).name);
+
+const iconKey = (e) => (isLeave(e) ? e.leaveType : isPersonal(e) ? "personal" : e.location);
 
 const svg = (d) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const ICONS = {
@@ -45,15 +51,16 @@ const ICONS = {
   vacation: svg('<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v2M3 12.5h18"/>'),
   billed: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z"/><path d="M9 8h6M9 12h6"/>'),
   unbilled: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z"/><path d="M3 4l18 16"/>'),
+  personal: svg('<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8Z"/>'),
   other: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
 };
 
-let db = { clients: [], entries: [], settings: {} };
+let db = { clients: [], entries: [], customers: [], invoices: [], settings: {} };
 let view = new Date(); // any date in the month on screen
-let drawer = null; // { kind: "day", date } or { kind: "clients" }
+let drawer = null; // { kind: "day", date }, "clients", "sheet" (clientId), "invoices", "invoice" (id), "customer" (id) or "supplier"
 let form = freshForm();
 let openPalette = null;
-let lastDeleted = null;
+let lastDeleted = null; // { list: "entries" or "invoices", item }
 let returnFocus = null;
 
 function freshForm() {
@@ -80,7 +87,7 @@ const monthTarget = (d) => (weekdaysInMonth(d) - holidays(monthOff(d))) * hoursP
 // Leave hours per type for from <= date < to: a sick or vacation workday counts as one man-day.
 function leaveRows(from, to) {
   const off = [...daysOff(db.entries, from, to).values()];
-  const hourly = (t) => totals(db.entries.filter((e) => !isWork(e) && !isDayOff(e) && (e.leaveType || "other") === t), from, to).sum;
+  const hourly = (t) => totals(db.entries.filter((e) => isLeave(e) && !isDayOff(e) && (e.leaveType || "other") === t), from, to).sum;
   return LEAVE_TYPES.filter(([t]) => t !== "holiday")
     .map(([t, name]) => ({ name, color: DAY_OFF[t]?.color || LEAVE.color, hours: off.filter((x) => x === t).length * hoursPerDay() + hourly(t), leave: true, fullDay: FULL_DAY.includes(t) }))
     .filter((r) => r.hours);
@@ -94,13 +101,14 @@ function workdaysText(weekdays, off) {
 
 // ---- persistence ----
 
-let saving = Promise.resolve();
+let saving = Promise.resolve(true);
 function persist() {
   const body = JSON.stringify(db);
   saving = saving
     .then(() => fetch("/api/data", { method: "PUT", headers: { "Content-Type": "application/json" }, body }))
-    .then((r) => { if (!r.ok) throw new Error(r.status); })
+    .then((r) => { if (!r.ok) throw new Error(r.status); return true; })
     .catch(() => toast("Could not save. Click the About Time icon in the Dock, then try again."));
+  return saving; // true when it is saved
 }
 
 // ---- rendering ----
@@ -132,6 +140,7 @@ function renderTotals() {
 function period(title, sub, from, to, target, noun) {
   const t = totals(db.entries.filter(isBilled), iso(from), iso(to));
   const unbilled = totals(db.entries.filter(isUnbilled), iso(from), iso(to)).sum;
+  const personal = totals(db.entries.filter(isPersonal), iso(from), iso(to)).rows;
   const leave = leaveRows(iso(from), iso(to));
   const leaveSum = leave.reduce((a, r) => a + r.hours, 0);
   const remote = remoteShare(db.entries.filter(isWork), iso(from), iso(to));
@@ -161,10 +170,11 @@ function period(title, sub, from, to, target, noun) {
       <div class="fill">${legend.map((r) => `<span class="${r.leave ? "leave" : ""}" style="--c:${r.color};width:${(r.hours / scale) * 100}%" title="${tip(r)}"></span>`).join("")}</div>
       ${target ? `<span class="tick" style="left:${(target / scale) * 100}%"></span>` : ""}
     </div>
-    ${named.length
+    ${named.length || unbilled || personal.length
       ? `<ul class="legend">${named.map((r) => `<li class="${r.leave ? "leave" : ""}" style="--c:${r.color}">
           <span class="dot"></span>${esc(r.name)} <b>${fmtHours(r.hours)}</b>${r.amt ? `<span class="amt">${r.amt}</span>` : ""}</li>`).join("")}
-          ${unbilled ? `<li class="extra" title="Extra work you did not bill. Not in the totals.">+${fmtHours(unbilled)} unbilled</li>` : ""}</ul>`
+          ${unbilled ? `<li class="extra" title="Extra work you did not bill. Not in the totals.">+${fmtHours(unbilled)} unbilled</li>` : ""}
+          ${personal.map((r) => `<li class="extra" style="--c:${client(r.clientId).color}" title="Personal project. Not in the totals.">${ICONS.personal}${esc(client(r.clientId).name)} ${fmtHours(r.hours)}</li>`).join("")}</ul>`
       : `<p class="hint legend">No time logged this ${noun}.</p>`}
   </div></article>`;
 }
@@ -189,20 +199,20 @@ function renderGrid() {
       // A day off tints the whole cell. Work on that day still shows as pills on top.
       const off = [...new Set(list.filter(isDayOff).map((e) => e.leaveType))];
       const offName = off.map((t) => labelOf(LEAVE_TYPES, t)).join(", ");
-      // One pill per client, location and billable flag, and one per hourly leave type. Unbilled and leave go last.
+      // One pill per client, location and billable flag, and one per hourly leave type. Unbilled, personal and leave go last.
       const per = new Map();
       for (const e of list.filter((e) => !isDayOff(e))) {
-        const k = isWork(e) ? `${e.clientId}|${e.location || ""}|${isUnbilled(e)}` : `leave:${e.leaveType || ""}`;
-        const icon = ICONS[isWork(e) ? e.location : e.leaveType];
-        const p = per.get(k) || per.set(k, { name: entryName(e), color: client(e.clientId).color, leave: !isWork(e), unbilled: isUnbilled(e), icon, hours: 0 }).get(k);
+        const k = isLeave(e) ? `leave:${e.leaveType || ""}` : `${e.clientId}|${e.location || ""}|${isUnbilled(e)}`;
+        const icon = ICONS[iconKey(e)];
+        const p = per.get(k) || per.set(k, { name: entryName(e), color: client(e.clientId).color, leave: isLeave(e), personal: isPersonal(e), unbilled: isUnbilled(e), icon, hours: 0 }).get(k);
         p.hours += e.hours;
       }
-      const pills = [...per.values()].sort((a, b) => a.leave - b.leave || a.unbilled - b.unbilled || b.hours - a.hours);
+      const pills = [...per.values()].sort((a, b) => a.leave - b.leave || a.personal - b.personal || a.unbilled - b.unbilled || b.hours - a.hours);
       const cls = ["day", d.getMonth() !== view.getMonth() && "out", d.getDay() % 6 === 0 && "weekend", key === today && "today", off.length && "off"].filter(Boolean).join(" ");
       const label = `${fmtDate(d, { weekday: "long", day: "numeric", month: "long" })}, ${offName ? `${offName}, ` : ""}${sum ? `${fmtHours(sum)} logged` : "nothing logged"}`;
       html += `<button class="${cls}" data-date="${key}" aria-label="${label}" ${off.length ? `style="--off:${DAY_OFF[off[0]].color}"` : ""}>
         <span class="day-top"><span class="num">${d.getDate()}</span>${off.length ? `<span class="off-tag" title="${offName}">${ICONS[off[0]]}<span>${offName}</span></span>` : ""}${sum ? `<span class="sum">${fmtHours(sum)}</span>` : ""}</span>
-        <span class="pills">${pills.map((p) => `<span class="pill ${p.leave ? "leave" : ""} ${p.unbilled ? "unbilled" : ""}" style="--c:${p.color}" title="${esc(p.name)} ${fmtHours(p.hours)}${p.unbilled ? ", unbilled" : ""}">${p.icon || "<i></i>"}<span class="name">${esc(p.name)}</span><b>${fmtHours(p.hours)}</b></span>`).join("")}
+        <span class="pills">${pills.map((p) => `<span class="pill ${p.leave ? "leave" : ""} ${p.unbilled ? "unbilled" : ""}" style="--c:${p.color}" title="${esc(p.name)} ${fmtHours(p.hours)}${p.unbilled ? ", unbilled" : ""}${p.personal ? ", personal" : ""}">${p.icon || "<i></i>"}<span class="name">${esc(p.name)}</span><b>${fmtHours(p.hours)}</b></span>`).join("")}
         <span class="more" hidden></span></span>
       </button>`;
     }
@@ -261,7 +271,8 @@ window.addEventListener("resize", fitPills);
 
 function renderDrawer() {
   const el = $("#drawer");
-  el.innerHTML = drawer.kind === "day" ? dayHtml(drawer.date) : clientsHtml();
+  const html = { day: () => dayHtml(drawer.date), clients: clientsHtml, sheet: sheetHtml, invoices: invoicesHtml, invoice: invoiceHtml, customer: customerHtml, supplier: supplierHtml };
+  el.innerHTML = html[drawer.kind]();
 }
 
 function dayHtml(date) {
@@ -270,19 +281,19 @@ function dayHtml(date) {
   const hoursOf = (f) => list.filter(f).reduce((a, e) => a + e.hours, 0);
   const sum = hoursOf(isBilled);
   const unbilled = hoursOf(isUnbilled);
-  const leave = hoursOf((e) => !isWork(e) && !isDayOff(e));
+  const leave = hoursOf((e) => isLeave(e) && !isDayOff(e));
+  const personal = hoursOf(isPersonal);
   const choices = db.clients.filter((c) => !c.archived || c.id === form.clientId);
   const selected = form.clientId || (choices.length === 1 ? choices[0].id : null);
   const off = [...new Set(list.filter(isDayOff).map((e) => labelOf(LEAVE_TYPES, e.leaveType)))];
-  const summary = [...off, sum && `${fmtHours(sum)} logged`, unbilled && `${fmtHours(unbilled)} unbilled`, leave && `${fmtHours(leave)} on leave`].filter(Boolean).join(", ");
+  const summary = [...off, sum && `${fmtHours(sum)} logged`, unbilled && `${fmtHours(unbilled)} unbilled`, personal && `${fmtHours(personal)} personal`, leave && `${fmtHours(leave)} on leave`].filter(Boolean).join(", ");
 
   const entry = (e) => {
     const c = client(e.clientId);
-    const iconKey = isWork(e) ? e.location : e.leaveType;
     const where = isWork(e) ? labelOf(LOCATIONS, e.location) : "";
     const kind = isWork(e) && e.kind ? `<span class="kind" title="${labelOf(KINDS, e.kind)}">${ICONS[e.kind]}<span class="sr">${labelOf(KINDS, e.kind)}</span></span>` : "";
     return `<li><button class="entry ${form.editId === e.id ? "editing" : ""}" data-edit="${e.id}" style="--c:${c.color}">
-        <span class="lead" ${where ? `title="${where}"` : ""}>${ICONS[iconKey] || `<span class="dot"></span>`}${where ? `<span class="sr">${where}</span>` : ""}</span>
+        <span class="lead" ${where ? `title="${where}"` : ""}>${ICONS[iconKey(e)] || `<span class="dot"></span>`}${where ? `<span class="sr">${where}</span>` : ""}</span>
         <span class="who">${esc(entryName(e))}${kind}${isUnbilled(e) ? `<span class="tag">Unbilled</span>` : ""}</span>
         <span class="hrs">${isDayOff(e) ? "Whole day" : fmtHours(e.hours)}${e.start && !isDayOff(e) ? `<small>${e.start}–${e.end}</small>` : ""}</span>
         ${e.note ? `<span class="note">${esc(e.note)}</span>` : ""}</button>
@@ -292,13 +303,17 @@ function dayHtml(date) {
   const seg = (name, list, value, legend) => `<fieldset class="seg"><legend class="sr">${legend}</legend>
       ${list.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" ${v === value ? "checked" : ""}><span>${ICONS[v]}${l}</span></label>`).join("")}</fieldset>`;
   const leaveSelected = selected === LEAVE.id;
+  const workSelected = !leaveSelected && !client(selected).personal;
+  const chip = (c) => `<label class="chip ${c.id === LEAVE.id ? "leave" : ""}" style="--c:${c.color}"><input type="radio" name="client" value="${c.id}" ${c.id === selected ? "checked" : ""}><span>${esc(c.name)}</span></label>`;
+  const projects = choices.filter((c) => c.personal);
 
   const formHtml = `<form id="entryForm" novalidate>
       <h3>${form.editId ? "Edit time" : "Add time"}</h3>
       <fieldset class="chips"><legend class="lbl">Client</legend>
-        ${[...choices, LEAVE].map((c) => `<label class="chip ${c.id === LEAVE.id ? "leave" : ""}" style="--c:${c.color}"><input type="radio" name="client" value="${c.id}" ${c.id === selected ? "checked" : ""}><span>${esc(c.name)}</span></label>`).join("")}
+        ${[...choices.filter((c) => !c.personal), LEAVE].map(chip).join("")}
+        ${projects.length ? `<span class="lbl">Personal projects</span>${projects.map(chip).join("")}` : ""}
       </fieldset>
-      <div class="seg-row" id="workOpts" ${leaveSelected ? "hidden" : ""}><span class="lbl">Details</span>${seg("kind", KINDS, form.kind, "Type")}${seg("location", LOCATIONS, form.location, "Location")}</div>
+      <div class="seg-row" id="workOpts" ${workSelected ? "" : "hidden"}><span class="lbl">Details</span>${seg("kind", KINDS, form.kind, "Type")}${seg("location", LOCATIONS, form.location, "Location")}</div>
       <div class="seg-row" id="leaveOpts" ${leaveSelected ? "" : "hidden"}><span class="lbl">Leave type</span>${seg("leaveType", LEAVE_TYPES, form.leaveType, "Leave type")}</div>
       <div id="timeBlock" ${leaveSelected && FULL_DAY.includes(form.leaveType) ? "hidden" : ""}>
         <div class="field">
@@ -306,7 +321,7 @@ function dayHtml(date) {
           <div class="hours-row">
             <input id="fHours" inputmode="decimal" autocomplete="off" placeholder="2h or 1:30" value="${esc(form.hours)}">
             <div class="quick">${QUICK.map(([h, l]) => `<button type="button" class="q" data-hours="${h}">${l}</button>`).join("")}</div>
-            <fieldset class="seg bill" id="billOpts" ${leaveSelected ? "hidden" : ""}><legend class="sr">Billing</legend>
+            <fieldset class="seg bill" id="billOpts" ${workSelected ? "" : "hidden"}><legend class="sr">Billing</legend>
               ${BILLING.map(([v, l]) => `<label title="${l}"><input type="radio" name="billing" value="${v}" ${v === (form.billable ? "billed" : "unbilled") ? "checked" : ""}><span>${ICONS[v]}<i class="sr">${l}</i></span></label>`).join("")}</fieldset>
           </div>
         </div>
@@ -336,10 +351,10 @@ function dayHtml(date) {
 
 function clientsHtml() {
   const used = new Set(db.entries.map((e) => e.clientId));
-  const row = (c) => `<li class="client-row ${c.archived ? "archived" : ""}" data-id="${c.id}">
+  const row = (c) => `<li class="client-row ${c.archived ? "archived" : ""} ${c.personal ? "personal" : ""}" data-id="${c.id}">
       <button type="button" class="swatch" style="--c:${c.color}" data-act="palette" aria-label="Change color for ${esc(c.name)}" aria-expanded="${openPalette === c.id}"></button>
-      <input data-field="name" value="${esc(c.name)}" aria-label="Client name">
-      <input data-field="rate" inputmode="decimal" value="${c.rate ?? ""}" placeholder="Rate" aria-label="Hourly rate for ${esc(c.name)}">
+      <input data-field="name" value="${esc(c.name)}" aria-label="${c.personal ? "Project" : "Client"} name">
+      ${c.personal ? "" : `<input data-field="rate" inputmode="decimal" value="${c.rate ?? ""}" placeholder="Rate" aria-label="Hourly rate for ${esc(c.name)}">`}
       ${used.has(c.id)
         ? `<button type="button" class="btn" data-act="${c.archived ? "restore" : "archive"}">${c.archived ? "Restore" : "Archive"}</button>`
         : `<button type="button" class="btn" data-act="deleteClient">Delete</button>`}
@@ -347,7 +362,8 @@ function clientsHtml() {
         ${PRESETS.map((p) => `<button type="button" data-color="${p}" style="--c:${p}" aria-label="Color ${p}" aria-pressed="${p === c.color}"></button>`).join("")}
         <label class="custom">Custom<input type="color" data-field="color" value="${c.color}"></label></div>` : ""}
     </li>`;
-  const active = db.clients.filter((c) => !c.archived);
+  const active = db.clients.filter((c) => !c.archived && !c.personal);
+  const projects = db.clients.filter((c) => !c.archived && c.personal);
   const archived = db.clients.filter((c) => c.archived);
   return `<div class="d-head">
       <h2 id="drawerTitle">Settings</h2>
@@ -361,12 +377,192 @@ function clientsHtml() {
       <input id="newClient" class="field-input" autocomplete="off" placeholder="New client name">
       <button class="btn primary">Add client</button>
     </form>
+    <h3>Personal projects</h3>
+    <p class="d-sub">Hours show on the calendar. They never count toward totals, targets or invoices.</p>
+    ${projects.length ? `<ul class="clients">${projects.map(row).join("")}</ul>` : ""}
+    <form id="addProject" class="add-client">
+      <label class="sr" for="newProject">New project name</label>
+      <input id="newProject" class="field-input" autocomplete="off" placeholder="New project name">
+      <button class="btn primary">Add project</button>
+    </form>
     ${archived.length ? `<h3>Archived</h3><p class="hint" style="margin-bottom:10px">Hidden when you log time. Their hours still count in totals.</p><ul class="clients">${archived.map(row).join("")}</ul>` : ""}
     <h3>Currency</h3>
     <div class="target field"><select id="currency" aria-label="Currency">${CURRENCIES.map((x) => `<option ${x === currency() ? "selected" : ""}>${x}</option>`).join("")}</select><span>for all rates and earnings</span></div>
     <h3>Targets</h3>
     <div class="target field"><input id="hoursPerDay" inputmode="decimal" value="${hoursPerDay()}" aria-label="Hours in one man-day"><span>hours in one man-day</span></div>
     <p class="hint">The target is one man-day for each workday. Workdays are Monday to Friday, except public holidays: ${fmtHours(monthTarget(view))} in ${fmtDate(view, { month: "long" })}.</p>`;
+}
+
+// ---- timesheet and invoices ----
+
+// An input tied to one field of the open drawer's object (see drawerRoot). It saves when it changes.
+const get = (obj, path) => path.split(".").reduce((o, k) => o?.[k], obj);
+const bound = (path, label, attrs = "") => `<label class="field">${label}<input data-path="${path}" autocomplete="off" value="${esc(get(drawerRoot(), path))}" ${attrs}></label>`;
+const NUM = `data-num inputmode="decimal"`;
+const area = (path, label) => `<label class="field">${label}<textarea data-path="${path}" rows="2">${esc(get(drawerRoot(), path))}</textarea></label>`;
+const pickOne = (path, legend, list, value) => `<div class="seg-row"><span class="lbl">${legend}</span><fieldset class="seg"><legend class="sr">${legend}</legend>
+  ${list.map(([v, l]) => `<label><input type="radio" name="${path}" data-path="${path}" value="${v}" ${v === value ? "checked" : ""}><span>${l}</span></label>`).join("")}</fieldset></div>`;
+const ids = () => `<div class="row2">${bound("ico", "Company ID (IČO)")}${bound("dic", "Tax ID (DIČ)")}</div>${bound("icdph", "VAT ID (IČ DPH)")}`;
+
+function drawerRoot() {
+  switch (drawer?.kind) {
+    case "sheet": return { settings: db.settings, sheet: (client(drawer.clientId).sheet ||= {}) };
+    case "invoice": return db.invoices.find((x) => x.id === drawer.id);
+    case "customer": return db.customers.find((x) => x.id === drawer.id);
+    case "supplier": return (db.settings.supplier ||= {});
+  }
+}
+
+const monthKey = () => iso(view).slice(0, 7);
+const monthName = () => fmtDate(view, { month: "long", year: "numeric" });
+const exact = (n, cur) => new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).format(n);
+const drawerHead = (title, { months, back } = {}) => `<div class="d-head">
+    ${back ? `<button class="icon-btn" data-act="openInvoices" aria-label="Back to invoices">‹</button>` : ""}
+    <h2 id="drawerTitle">${title}</h2>
+    ${months ? `<button class="icon-btn" data-act="prevMonth" aria-label="Previous month">‹</button><button class="icon-btn" data-act="nextMonth" aria-label="Next month">›</button>` : ""}
+    <button class="icon-btn" data-act="close" aria-label="Close">×</button>
+  </div>`;
+
+function sheetHtml() {
+  const head = drawerHead("Timesheet", { months: true }) + `<p class="d-sub">${monthName()}</p>`;
+  const c = client(drawer.clientId);
+  if (!c.id) return `${head}<p class="hint">Add a client first, then log time for it.</p><p><button class="btn primary" data-act="openClients">Add clients</button></p>`;
+  const hours = totals(db.entries.filter((e) => e.clientId === c.id && (c.personal || isBilled(e))), ...monthRange(view)).sum;
+  return `${head}
+    <fieldset class="chips"><legend class="lbl">Client or project</legend>
+      ${db.clients.filter((x) => !x.archived || x.id === c.id).map((x) => `<label class="chip" style="--c:${x.color}"><input type="radio" name="sheetClient" value="${x.id}" ${x.id === c.id ? "checked" : ""}><span>${esc(x.name)}</span></label>`).join("")}
+    </fieldset>
+    <p class="d-figure"><b>${fmtHours(hours)}</b> ${manDays(hours).toLocaleString()} man-days</p>
+    ${bound("settings.person", "Your full name")}
+    ${bound("sheet.company", "Company", `placeholder="${esc(c.name)}"`)}
+    ${bound("sheet.work", "Work description")}
+    ${pickOne("sheet.notes", "Text for each day", [["true", "My notes"], ["false", "The same text"]], String(c.sheet?.notes !== false))}
+    ${bound("sheet.text", c.sheet?.notes === false ? "Text" : "Text for a day without a note")}
+    <div class="form-actions"><button class="btn primary" data-act="downloadSheet" ${hours ? "" : "disabled"}>Download .xlsx</button></div>
+    ${hours ? "" : `<p class="hint">No time logged this month.</p>`}`;
+}
+
+// A sent invoice keeps its own copy of both parties, so later changes to the details never reach it.
+const partiesOf = (inv) => [inv.supplier || db.settings.supplier || {}, inv.customer || db.customers.find((c) => c.id === inv.customerId) || {}];
+
+function invoicesHtml() {
+  const list = [...db.invoices].sort((a, b) => (b.issued || "").localeCompare(a.issued || "") || (b.number || "").localeCompare(a.number || ""));
+  const row = (inv) => {
+    const [supplier, customer] = partiesOf(inv);
+    return `<li><button class="entry inv" data-open-invoice="${inv.id}">
+      <span class="who">${esc(inv.number) || "No number"}${inv.sent ? "" : `<span class="tag">Draft</span>`}</span>
+      <span class="hrs">${exact(invoiceTotals(inv.items, supplier.vatRate).total, inv.currency)}</span>
+      <span class="note">${esc(customer.name)}, ${fmtDate(fromIso(`${inv.month}-01`), { month: "long", year: "numeric" })}</span></button></li>`;
+  };
+  return `${drawerHead("Invoices", { months: true })}
+    <h3>New invoice for ${monthName()}</h3>
+    ${db.customers.length ? `<ul class="rows">${db.customers.map((c) => `<li><span>${esc(c.name) || "New customer"}</span>
+        <button class="btn" data-open-customer="${c.id}">Edit</button><button class="btn primary" data-new-invoice="${c.id}">Create</button></li>`).join("")}</ul>` : `<p class="hint gap">A customer is the company that you bill. One customer can cover the hours of several clients.</p>`}
+    <div class="form-actions"><button class="btn" data-act="addCustomer">Add customer</button><button class="btn" data-act="openSupplier">Your details</button></div>
+    ${list.length ? `<h3>All invoices</h3><ul class="entries">${list.map(row).join("")}</ul>` : ""}`;
+}
+
+function invoiceHtml() {
+  const inv = drawerRoot();
+  const [supplier, customer] = partiesOf(inv);
+  const missing = inv.sent ? [] : invoiceMissing(inv, supplier, customer, db.invoices);
+  return `${drawerHead(`Invoice ${esc(inv.number)}`, { back: true })}
+    <p class="d-sub">${esc(customer.name)}, ${fmtDate(fromIso(`${inv.month}-01`), { month: "long", year: "numeric" })}</p>
+    <fieldset class="plain" ${inv.sent ? "disabled" : ""}>
+      <div class="row2">${bound("number", "Number")}${bound("order", "Order number")}</div>
+      <div class="row2">${bound("issued", "Issue date", `type="date"`)}${bound("delivered", "Delivery date", `type="date"`)}</div>
+      <div class="row2">${bound("due", "Due date", `type="date"`)}</div>
+      ${inv.items.map((i, n) => `<h3>${inv.items.length > 1 ? `Line ${n + 1}` : "Line"}</h3>
+        ${bound(`items.${n}.text`, "Text")}
+        <div class="row2">${bound(`items.${n}.qty`, `Quantity (${esc(i.unit)})`, NUM)}${bound(`items.${n}.price`, `Price per ${esc(i.unit)}`, NUM)}</div>`).join("")}
+      ${inv.sent ? "" : `<button type="button" class="link" data-act="refreshInvoice">Take the hours from the calendar again</button>`}
+      ${area("note", "Note")}
+    </fieldset>
+    <p class="d-figure"><b id="invTotal">${exact(invoiceTotals(inv.items, supplier.vatRate).total, inv.currency)}</b> ${supplier.vatRate ? `with ${supplier.vatRate} % VAT` : "without VAT"}</p>
+    <p class="hint gap" id="invMissing">${missing.length ? `Still missing: ${esc(missing.join(", "))}.` : ""}</p>
+    <div class="form-actions">
+      <a class="btn primary" href="invoice.html?id=${inv.id}" target="_blank" data-act="viewInvoice">Open and print</a>
+      ${inv.sent ? `<button class="btn" data-act="reopenInvoice">Change back to draft</button>` : `<button class="btn" data-act="sendInvoice">Mark as sent</button><button class="btn" data-act="deleteInvoice">Delete</button>`}
+    </div>
+    <p class="hint gap">${inv.sent ? "A sent invoice is locked." : "Mark it as sent to lock it. Later changes to your details or the customer then leave it as it is."}</p>`;
+}
+
+function customerHtml() {
+  const c = drawerRoot();
+  return `${drawerHead("Customer", { back: true })}
+    <p class="d-sub">The company on the invoice, and how you bill it.</p>
+    ${bound("name", "Company name")}${area("address", "Address")}${ids()}
+    <h3>Billing</h3>
+    <fieldset class="chips"><legend class="lbl">Bill the hours of</legend>
+      ${db.clients.filter((x) => !x.personal && (!x.archived || c.clientIds.includes(x.id))).map((x) => `<label class="chip" style="--c:${x.color}"><input type="checkbox" name="billClient" value="${x.id}" ${c.clientIds.includes(x.id) ? "checked" : ""}><span>${esc(x.name)}</span></label>`).join("") || `<span class="hint">Add your clients in Settings first.</span>`}
+    </fieldset>
+    ${pickOne("unit", "Unit", [["MD", "Man-days"], ["h", "Hours"]], c.unit)}
+    ${c.unit === "MD" ? bound("rate", `Price of one man-day (${currency()})`, NUM) : `<p class="hint gap">The price is the hourly rate of each client in Settings.</p>`}
+    ${bound("item", "Text of the invoice line")}
+    <div class="row2">${bound("order", "Order number")}${bound("paymentDays", "Days to pay", NUM)}</div>
+    ${pickOne("lang", "Invoice language", [["en", "English"], ["sk", "Slovak"]], c.lang)}
+    ${db.invoices.some((x) => x.customerId === c.id) ? "" : `<div class="form-actions"><button class="btn" data-act="deleteCustomer">Delete customer</button></div>`}`;
+}
+
+function supplierHtml() {
+  return `${drawerHead("Your details", { back: true })}
+    <p class="d-sub">You, as the supplier on every invoice. Stored only on this computer.</p>
+    ${bound("name", "Business name")}${area("address", "Address")}${ids()}
+    ${bound("register", "Register entry")}${bound("email", "Email", `type="email"`)}
+    <h3>Payment</h3>
+    ${bound("iban", "IBAN")}<div class="row2">${bound("swift", "SWIFT")}${bound("bank", "Bank")}</div>
+    ${bound("vatRate", "VAT rate in percent", `${NUM} placeholder="Empty: not a VAT payer"`)}`;
+}
+
+const lastDay = (d) => iso(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+
+function itemsFor(customer, month) {
+  const d = fromIso(`${month}-01`);
+  const rows = totals(db.entries.filter((e) => isBilled(e) && customer.clientIds.includes(e.clientId)), ...monthRange(d)).rows;
+  return invoiceItems(customer, rows, db.clients, hoursPerDay());
+}
+
+function createInvoice(customerId) {
+  const c = db.customers.find((x) => x.id === customerId);
+  const issued = lastDay(view);
+  const inv = {
+    id: crypto.randomUUID(), customerId, month: monthKey(), number: nextNumber(db.invoices.filter((x) => x.number).at(-1)?.number, view.getFullYear()),
+    issued, delivered: issued, due: iso(addDays(fromIso(issued), c.paymentDays ?? 30)), order: c.order || "", note: "",
+    currency: currency(), items: itemsFor(c, monthKey()), sent: false,
+  };
+  db.invoices.push(inv);
+  persist();
+  openDrawer({ kind: "invoice", id: inv.id });
+}
+
+function updateBound(t) {
+  const root = drawerRoot();
+  const keys = t.dataset.path.split(".");
+  const last = keys.pop();
+  const obj = keys.reduce((o, k) => o[k], root);
+  let v = t.value.trim();
+  if ("num" in t.dataset) {
+    v = parseNumber(v);
+    if (v === undefined || v < 0 && !t.dataset.path.startsWith("items.")) {
+      t.value = obj[last] ?? "";
+      return toast("Enter a number, for example 1234.50.");
+    }
+  }
+  if (t.dataset.path === "sheet.notes") v = v === "true";
+  obj[last] = v;
+  persist();
+  // Radio buttons change which fields show. Text fields keep the page as it is, so the focus stays.
+  if (t.type === "radio") {
+    renderDrawer();
+    return $(`[data-path="${t.dataset.path}"]:checked`)?.focus();
+  }
+  if (drawer.kind === "invoice") {
+    const [supplier, customer] = partiesOf(root);
+    const missing = invoiceMissing(root, supplier, customer, db.invoices);
+    $("#invTotal").textContent = exact(invoiceTotals(root.items, supplier.vatRate).total, root.currency);
+    $("#invMissing").textContent = missing.length ? `Still missing: ${missing.join(", ")}.` : "";
+    $("#drawerTitle").textContent = `Invoice ${root.number}`;
+  }
 }
 
 // ---- drawer ----
@@ -377,9 +573,11 @@ function openDrawer(next) {
   renderDrawer();
   $("#drawer").classList.add("open");
   $("#scrim").hidden = false;
+  if (!["day", "clients"].includes(next.kind)) $("#drawer").querySelector("input:not(:disabled), .icon-btn")?.focus();
 }
 
 function closeDrawer() {
+  document.activeElement?.blur(); // saves a field that is still being edited, while the drawer is open
   drawer = null;
   openPalette = null;
   $("#drawer").classList.remove("open");
@@ -449,11 +647,14 @@ function saveEntry() {
   const end = rawEnd && normalizeTime(rawEnd);
   let hours = parseDuration($("#fHours").value);
   const pick = (name) => $(`#entryForm input[name=${name}]:checked`)?.value;
-  const extra = clientId === LEAVE.id ? { leaveType: pick("leaveType") } : { kind: pick("kind"), location: pick("location"), billable: pick("billing") !== "unbilled" };
+  const extra = clientId === LEAVE.id ? { leaveType: pick("leaveType") } 
+    : client(clientId).personal ? { billable: false } // other readers of the data then never bill it
+    : { kind: pick("kind"), location: pick("location"), billable: pick("billing") !== "unbilled" };
+  const work = clientId && isWork({ clientId });
   if (!clientId) return err("Pick a client, or On Leave.");
   if (clientId === LEAVE.id && !extra.leaveType) return err("Pick a leave type.");
-  if (clientId !== LEAVE.id && !extra.kind) return err("Pick Work or Meeting.");
-  if (clientId !== LEAVE.id && !extra.location) return err("Pick Remote or In-Office.");
+  if (work && !extra.kind) return err("Pick Work or Meeting.");
+  if (work && !extra.location) return err("Pick Remote or In-Office.");
   if (!isDayOff(extra) && (start === null || end === null)) return err("Enter times as 09:00 or 9:30.");
   if (isDayOff(extra)) {
     hours = 0; // A day off is a whole day with no time.
@@ -473,28 +674,30 @@ function saveEntry() {
   form = freshForm();
   persist();
   render();
-  toast(`${edited ? "Updated" : "Saved"} ${isDayOff(entry) ? DAY_OFF[entry.leaveType].noun : `${fmtHours(entry.hours)} ${isWork(entry) ? `${isUnbilled(entry) ? "unbilled " : ""}for ${client(clientId).name}` : `on leave (${entryName(entry)})`}`}`);
+  toast(`${edited ? "Updated" : "Saved"} ${isDayOff(entry) ? DAY_OFF[entry.leaveType].noun : `${fmtHours(entry.hours)} ${isLeave(entry) ? `on leave (${entryName(entry)})` : `${isUnbilled(entry) ? "unbilled " : ""}for ${client(clientId).name}`}`}`);
   focusForm();
 }
 
 function editEntry(id) {
   const e = db.entries.find((x) => x.id === id);
-  form = { editId: e.id, clientId: e.clientId, kind: e.kind || "", location: e.location || "", billable: e.billable !== false, leaveType: e.leaveType || "", hours: isDayOff(e) ? "" : fmtHours(e.hours), start: e.start || "", end: e.end || "", note: e.note || "", showTimes: !!e.start };
+  form = { editId: e.id, clientId: e.clientId, kind: e.kind || "", location: e.location || "", billable: isPersonal(e) || e.billable !== false, leaveType: e.leaveType || "", hours: isDayOff(e) ? "" : fmtHours(e.hours), start: e.start || "", end: e.end || "", note: e.note || "", showTimes: !!e.start };
   renderDrawer();
   $("#fHours").focus();
 }
 
 function deleteEntry(id) {
-  lastDeleted = db.entries.find((e) => e.id === id);
-  db.entries = db.entries.filter((e) => e.id !== id);
+  const e = db.entries.find((x) => x.id === id);
+  lastDeleted = { list: "entries", item: e };
+  db.entries = db.entries.filter((x) => x.id !== id);
   if (form.editId === id) form = freshForm();
   persist();
   render();
-  toast(isDayOff(lastDeleted) ? `Deleted ${DAY_OFF[lastDeleted.leaveType].noun}` : `Deleted ${fmtHours(lastDeleted.hours)} for ${entryName(lastDeleted)}`, true);
+  toast(isDayOff(e) ? `Deleted ${DAY_OFF[e.leaveType].noun}` : `Deleted ${fmtHours(e.hours)} for ${entryName(e)}`, true);
 }
 
-function addClient() {
-  const input = $("#newClient");
+function addClient(personal) {
+  const box = personal ? "#newProject" : "#newClient";
+  const input = $(box);
   const name = input.value.trim();
   if (!name) return input.focus();
   const used = new Set(db.clients.map((c) => c.color));
@@ -504,10 +707,11 @@ function addClient() {
     color: PRESETS.find((p) => !used.has(p)) || PRESETS[db.clients.length % PRESETS.length],
     rate: null,
     archived: false,
+    ...(personal && { personal }),
   });
   persist();
   render();
-  $("#newClient").focus();
+  $(box).focus();
 }
 
 function updateClient(id, field, value) {
@@ -539,7 +743,7 @@ function toast(msg, undo = false) {
 // ---- events ----
 
 document.addEventListener("click", (ev) => {
-  const t = ev.target.closest("[data-act], [data-date], [data-edit], [data-del], [data-color], [data-hours], [data-time]");
+  const t = ev.target.closest("[data-act], [data-date], [data-edit], [data-del], [data-color], [data-hours], [data-time], [data-open-invoice], [data-open-customer], [data-new-invoice]");
   if (!t) return;
   const rowId = t.closest("[data-id]")?.dataset.id;
   if (t.dataset.hours) {
@@ -559,6 +763,9 @@ document.addEventListener("click", (ev) => {
   if (t.dataset.date) return openDay(t.dataset.date);
   if (t.dataset.edit) return editEntry(t.dataset.edit);
   if (t.dataset.del) return deleteEntry(t.dataset.del);
+  if (t.dataset.openInvoice) return openDrawer({ kind: "invoice", id: t.dataset.openInvoice });
+  if (t.dataset.openCustomer) return openDrawer({ kind: "customer", id: t.dataset.openCustomer });
+  if (t.dataset.newInvoice) return createInvoice(t.dataset.newInvoice);
   if (t.dataset.color) {
     openPalette = null;
     return updateClient(rowId, "color", t.dataset.color);
@@ -567,8 +774,51 @@ document.addEventListener("click", (ev) => {
   switch (t.dataset.act) {
     case "openClients": return openDrawer({ kind: "clients" }), $("#newClient").focus();
     case "close": return closeDrawer();
-    case "prevMonth": view = new Date(view.getFullYear(), view.getMonth() - 1, 1); return render();
-    case "nextMonth": view = new Date(view.getFullYear(), view.getMonth() + 1, 1); return render();
+    case "openSheet": return openDrawer({ kind: "sheet", clientId: db.clients.find((x) => !x.archived)?.id });
+    case "openInvoices": return openDrawer({ kind: "invoices" });
+    case "openSupplier": return openDrawer({ kind: "supplier" });
+    case "addCustomer": {
+      const n = { id: crypto.randomUUID(), name: "", address: "", clientIds: [], unit: "MD", rate: null, item: "", order: "", paymentDays: 30, lang: "en" };
+      db.customers.push(n);
+      persist();
+      return openDrawer({ kind: "customer", id: n.id });
+    }
+    case "deleteCustomer":
+      db.customers = db.customers.filter((x) => x.id !== drawer.id);
+      persist();
+      return openDrawer({ kind: "invoices" });
+    // Both read the saved file, so the last change must be on disk first.
+    case "downloadSheet":
+      return saving.then((ok) => { if (ok) location.href = `/api/timesheet?${new URLSearchParams({ month: monthKey(), client: drawer.clientId })}`; });
+    case "viewInvoice":
+      ev.preventDefault();
+      return saving.then((ok) => { if (ok) window.open(t.href, "_blank"); });
+    case "refreshInvoice": {
+      const inv = drawerRoot();
+      inv.items = itemsFor(partiesOf(inv)[1], inv.month);
+      persist();
+      return renderDrawer();
+    }
+    case "sendInvoice": case "reopenInvoice": {
+      const inv = drawerRoot();
+      if (!inv.sent && invoiceMissing(inv, ...partiesOf(inv), db.invoices).length) return toast("Fill in the missing fields first.");
+      inv.sent = !inv.sent;
+      if (inv.sent) [inv.supplier, inv.customer] = structuredClone(partiesOf(inv));
+      else { delete inv.supplier; delete inv.customer; }
+      persist();
+      return renderDrawer();
+    }
+    case "deleteInvoice":
+      lastDeleted = { list: "invoices", item: drawerRoot() };
+      db.invoices = db.invoices.filter((x) => x.id !== drawer.id);
+      persist();
+      openDrawer({ kind: "invoices" });
+      return toast("Deleted the invoice", true);
+    case "prevMonth": case "nextMonth":
+      view = new Date(view.getFullYear(), view.getMonth() + (t.dataset.act === "nextMonth" ? 1 : -1), 1);
+      render();
+      if (drawer) $(`#drawer [data-act=${t.dataset.act}]`).focus();
+      return;
     case "thisMonth": view = new Date(); return render();
     case "prevDay": return openDay(iso(addDays(fromIso(drawer.date), -1)));
     case "nextDay": return openDay(iso(addDays(fromIso(drawer.date), 1)));
@@ -595,7 +845,7 @@ document.addEventListener("click", (ev) => {
       persist();
       return render();
     case "undo":
-      if (lastDeleted) db.entries.push(lastDeleted);
+      if (lastDeleted) db[lastDeleted.list].push(lastDeleted.item);
       lastDeleted = null;
       $("#toast").hidden = true;
       persist();
@@ -606,17 +856,31 @@ document.addEventListener("click", (ev) => {
 document.addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (ev.target.id === "entryForm") saveEntry();
-  if (ev.target.id === "addClient") addClient();
+  if (ev.target.id === "addClient") addClient(false);
+  if (ev.target.id === "addProject") addClient(true);
 });
 
 document.addEventListener("change", (ev) => {
   const t = ev.target;
   if (t.dataset.field) return updateClient(t.closest("[data-id]").dataset.id, t.dataset.field, t.value);
+  if (t.dataset.path) return updateBound(t);
+  if (t.name === "sheetClient") {
+    drawer.clientId = t.value;
+    renderDrawer();
+    return $("[name=sheetClient]:checked").focus();
+  }
+  if (t.name === "billClient") {
+    const c = drawerRoot();
+    c.clientIds = t.checked ? [...c.clientIds, t.value] : c.clientIds.filter((id) => id !== t.value);
+    return persist();
+  }
   if (t.name === "client" || t.name === "leaveType") {
-    const leave = $("#entryForm input[name=client]:checked")?.value === LEAVE.id;
-    $("#workOpts").hidden = leave;
+    const clientId = $("#entryForm input[name=client]:checked")?.value;
+    const leave = clientId === LEAVE.id;
+    const work = isWork({ clientId });
+    $("#workOpts").hidden = !work;
     $("#leaveOpts").hidden = !leave;
-    $("#billOpts").hidden = leave;
+    $("#billOpts").hidden = !work;
     $("#timeBlock").hidden = leave && FULL_DAY.includes($("#entryForm input[name=leaveType]:checked")?.value);
     return;
   }

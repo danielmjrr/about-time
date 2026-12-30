@@ -17,8 +17,8 @@ done
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 
 # Bundle the server and UI inside the app: macOS blocks Dock-launched apps from reading ~/Desktop,
-# but an app may always read its own bundle. Re-run this script after editing server.py or web/.
-cp server.py "$APP/Contents/Resources/"
+# but an app may always read its own bundle. Re-run this script after editing server.py, abouttime.py or web/.
+cp server.py abouttime.py "$APP/Contents/Resources/"
 cp -R web "$APP/Contents/Resources/web"
 
 cp app/launch.sh "$APP/Contents/MacOS/about-time"
