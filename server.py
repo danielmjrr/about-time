@@ -6,25 +6,16 @@ import json
 import os
 import shutil
 import sys
+import urllib.parse
+
+import abouttime
+from abouttime import DATA, DATA_DIR, load
 
 PORT = int(os.environ.get("ABOUTTIME_PORT", "47890"))
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
-DATA_DIR = os.environ.get(
-    "ABOUTTIME_DATA_DIR",
-    os.path.expanduser("~/Library/Application Support/AboutTime"),
-)
-DATA = os.path.join(DATA_DIR, "data.json")
 BACKUPS = os.path.join(DATA_DIR, "backups")
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
-EMPTY = {"clients": [], "entries": []}
-
-
-def load():
-    if not os.path.exists(DATA):
-        return EMPTY
-    with open(DATA, encoding="utf-8") as f:
-        return json.load(f)
 
 
 def save(doc):
@@ -61,6 +52,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _timesheet(self, query):
+        q = dict(urllib.parse.parse_qsl(query))
+        try:
+            doc = load()
+            client = abouttime.find_client(doc, q.get("client", ""))
+            body = abouttime.timesheet(doc, client, q.get("month"))
+        except ValueError:
+            return self.send_error(400)
+        name = urllib.parse.quote(abouttime.sheet_name(doc, client, q["month"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{name}")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
@@ -72,6 +79,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(200, load())
         if self.path == "/api/ping":
             return self._json(200, {"app": "about-time"})
+        path, _, query = self.path.partition("?")
+        if path == "/api/timesheet":
+            return self._timesheet(query)
         super().do_GET()
 
     def do_PUT(self):

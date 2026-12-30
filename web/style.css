@@ -49,6 +49,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
 .btn:hover { border-color: var(--muted); }
 .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .btn.ghost { background: transparent; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+a.btn { color: inherit; text-decoration: none; }
+a.btn.primary { color: var(--surface); }
 .icon-btn {
   flex: none;
   width: 34px;
@@ -89,8 +92,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
 .figure { grid-area: figure; display: flex; align-items: baseline; gap: 10px; margin: 8px 0 0; }
 .big { font: 600 60px/0.95 var(--display); letter-spacing: -0.01em; }
 .of { color: var(--muted); font-size: 15px; }
-/* Unbilled time: a quiet side note at the end of the legend, never a headline. */
-.legend .extra { margin-left: auto; padding: 0 9px; border: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 999px; color: var(--muted); font-size: 12px; }
+/* Unbilled and personal time: quiet side notes at the end of the legend, never a headline. */
+.legend li:not(.extra) + .extra { margin-left: auto; }
+.legend .extra { gap: 4px; padding: 0 9px; border: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 999px; color: var(--muted); font-size: 12px; }
 .stats { grid-area: stats; display: flex; justify-content: flex-end; gap: 28px; padding-bottom: 3px; }
 .stat { display: grid; }
 .stat b { font: 600 22px/1.1 var(--display); white-space: nowrap; }
@@ -214,11 +218,22 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
   visibility: hidden;
   transition: transform 0.22s ease, visibility 0.22s;
 }
-.drawer.open { transform: none; visibility: visible; }
+/* Visible at once: a hidden drawer cannot take the focus. */
+.drawer.open { transform: none; visibility: visible; transition: transform 0.22s ease; }
 .d-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .d-head h2 { flex: 1; margin: 0; font: 600 25px/1.15 var(--display); }
 .d-sub { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
 .drawer h3 { margin: 22px 0 12px; font-size: 15px; }
+.d-figure { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+.d-figure b { margin-right: 6px; font: 600 30px/1 var(--display); color: var(--ink); }
+.gap { margin-block: 0 14px; }
+.form-actions + .hint { margin-top: 12px; }
+.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
+.plain:disabled { opacity: 0.6; }
+/* Customers: name left, buttons right. */
+.rows { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.rows li { display: flex; align-items: center; gap: 8px; }
+.rows span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .entries { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .entries li { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); }
@@ -240,6 +255,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
   text-align: left;
   border-radius: 8px;
 }
+.entry.inv { grid-template-columns: 1fr auto; }
+.entry.inv .note { grid-column: 1 / -1; }
 .entry:hover, .entry.editing { background: var(--sunk); }
 .entry .hrs { font-weight: 600; text-align: right; }
 .entry small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
@@ -281,9 +298,10 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
 .quick { display: flex; gap: 4px; }
 .q { padding: 9px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13px; font-weight: 600; }
 .q:hover { border-color: var(--muted); }
+.legend .extra .ico { width: 12px; height: 12px; color: var(--c); stroke-width: 2.4; }
 .pill .ico { width: 12px; height: 12px; color: var(--c); stroke-width: 2.4; }
 .field { display: grid; gap: 6px; margin-bottom: 14px; font-size: 13px; font-weight: 500; color: var(--muted); }
-.field input, .field select, .add-client input, .client-row input {
+.field input, .field select, .field textarea, .add-client input, .client-row input {
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
@@ -293,7 +311,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
   color: var(--ink);
   font-size: 15px;
 }
-.field input:focus, .field select:focus, .add-client input:focus, .client-row input:focus { border-color: var(--muted); outline: none; }
+.field textarea { font: inherit; font-size: 15px; font-weight: 400; resize: vertical; }
+.field input:focus, .field select:focus, .field textarea:focus, .add-client input:focus, .client-row input:focus { border-color: var(--muted); outline: none; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .link {
   margin: -4px 0 14px;
@@ -309,7 +328,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
 .form-actions { display: flex; gap: 8px; margin-top: 2px; }
 /* Small gray label above a group, the same as the Hours and Note labels. */
 .lbl { display: block; flex-basis: 100%; margin: 0 0 6px; padding: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
-.seg-row .lbl { margin-bottom: -4px; }
+.seg-row .lbl, .chips span.lbl { margin-bottom: -4px; }
 /* Time picker */
 .tp { position: relative; }
 .tlist { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; display: grid; max-height: 232px; overflow-y: auto; margin-top: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgb(10 12 18 / 0.12); }
@@ -322,6 +341,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
 .clients { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
 /* Every box in a row has the height of the button. */
 .client-row { display: grid; grid-template-columns: 30px 1fr 76px auto; gap: 8px; align-items: stretch; }
+.client-row.personal { grid-template-columns: 30px 1fr auto; }
 .client-row input { padding: 8px 10px; font-size: 14px; }
 .client-row .swatch { align-self: center; }
 /* Own arrow, so it keeps a fixed gap from the box edge in every browser. */
@@ -382,8 +402,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bo
   .pill { padding: 3px; }
   .pill .name, .pill b, .sum, .off-tag span { display: none; }
   .pills { flex-direction: row; flex-wrap: wrap; }
-  .client-row { grid-template-columns: 30px 1fr 70px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .drawer { transition: none; }
+  .drawer, .drawer.open { transition: none; }
 }
