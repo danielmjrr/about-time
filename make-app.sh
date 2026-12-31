@@ -5,16 +5,14 @@ cd "$(dirname "$0")"
 APP="About Time.app"
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json)"
 TMP="$(mktemp -d)"
-
+trap 'rm -rf "$TMP"' EXIT
+app/build-icon.sh "$TMP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$TMP/AppIcon.iconset"
-
-swift app/icon.swift "$TMP/icon.png"
-for s in 16 32 128 256 512; do
-  sips -z $s $s "$TMP/icon.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s * 2)) $((s * 2)) "$TMP/icon.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$TMP/AppIcon.icns" "$APP/Contents/Resources/"
+if [[ -f "$TMP/Assets.car" ]]; then
+  cp "$TMP/Assets.car" "$APP/Contents/Resources/"
+fi
 
 # Bundle the server and UI inside the app: macOS blocks Dock-launched apps from reading ~/Desktop,
 # but an app may always read its own bundle. Re-run this script after editing server.py, abouttime.py or web/.
@@ -39,6 +37,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-rm -rf "$TMP"
+if [[ -f "$TMP/Assets.car" ]]; then
+  /usr/bin/plutil -insert CFBundleIconName -string AppIcon "$APP/Contents/Info.plist"
+fi
 touch "$APP"
 echo "Built $PWD/$APP"

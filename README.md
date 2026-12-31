@@ -1,8 +1,15 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="app/Icon-dark.png">
+    <img src="app/Icon.png" alt="" width="84" height="84">
+  </picture>
+</p>
+
 # About Time
 
 A free and open source billable-hours tracker for contractors, with multi-client support. It runs locally on macOS and opens in your browser. Your data stays on your computer in one JSON file, with no account and no cloud.
 
-![About Time with sample data: week and month totals above a month calendar of logged hours](docs/overview.png)
+![About Time with sample data: week and month totals above a month calendar of logged hours](docs/calendar.png)
 
 ## Features
 
@@ -22,7 +29,7 @@ A free and open source billable-hours tracker for contractors, with multi-client
 ## Requirements
 
 - macOS with `/usr/bin/python3`. If it is not installed, run `xcode-select --install`.
-- To build the Dock app: `swift`, which is part of the Xcode Command Line Tools.
+- Build the Dock app with Apple’s Command Line Tools. Xcode 26 or newer adds a layered icon for light, dark, clear and tinted appearances. The Command Line Tools alone use the light icon.
 - To run the tests: Node.js 18 or later.
 
 ## Install

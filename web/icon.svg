@@ -1,1 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#1C2230"/><circle cx="16" cy="16" r="10" fill="none" stroke="#2F6FED" stroke-width="3"/><path d="M16 10v6l4 2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="M16 16l-4.5 4" stroke="#FF5A3C" stroke-width="1.6" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      #tile stop:first-child { stop-color: #292930 }
+      #tile stop:last-child { stop-color: #111116 }
+      #blue stop:first-child { stop-color: #44d6ff }
+      #blue stop:last-child { stop-color: #3487ff }
+      #teal stop:first-child { stop-color: #0feac4 }
+      #teal stop:last-child { stop-color: #00cdb6 }
+      #amber stop:first-child { stop-color: #ffcf31 }
+      #amber stop:last-child { stop-color: #ff9600 }
+      #rose stop:first-child { stop-color: #ff579f }
+      #rose stop:last-child { stop-color: #ff375a }
+      #hands stop:first-child { stop-color: #ffffff }
+      #hands stop:last-child { stop-color: #eaedff }
+      #second-hand stop:first-child { stop-color: #ff6743 }
+      #second-hand stop:last-child { stop-color: #ff3c26 }
+    }
+  </style>
+  <defs>
+    <linearGradient id="tile" x2="0%" y2="100%">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f2f2f6"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="0%" y2="100%">
+      <stop stop-color="#00a7ff"/>
+      <stop offset="1" stop-color="#176aff"/>
+    </linearGradient>
+    <linearGradient id="teal" x2="0%" y2="100%">
+      <stop stop-color="#00cfac"/>
+      <stop offset="1" stop-color="#00ae93"/>
+    </linearGradient>
+    <linearGradient id="amber" x2="0%" y2="100%">
+      <stop stop-color="#ffb100"/>
+      <stop offset="1" stop-color="#ff8600"/>
+    </linearGradient>
+    <linearGradient id="rose" x2="0%" y2="100%">
+      <stop stop-color="#ff4280"/>
+      <stop offset="1" stop-color="#ff274f"/>
+    </linearGradient>
+    <linearGradient id="hands" x2="0%" y2="100%">
+      <stop stop-color="#242731"/>
+      <stop offset="1" stop-color="#10131b"/>
+    </linearGradient>
+    <linearGradient id="second-hand" x2="0%" y2="100%">
+      <stop stop-color="#ff5635"/>
+      <stop offset="1" stop-color="#ff3320"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="1016" height="1016" rx="230" fill="url(#tile)" stroke="#10131b" stroke-opacity=".1" stroke-width="8"/>
+  <path d="M573.12 165.35 A352 352 0 0 1 838.37 643.86" fill="none" stroke-width="96" stroke="url(#blue)" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M773.59 747.53 A352 352 0 0 1 438.82 856.31" fill="none" stroke-width="96" stroke="url(#teal)" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M325.47 810.51 A352 352 0 0 1 173.64 414.98" fill="none" stroke-width="96" stroke="url(#amber)" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M227.23 305.1 A352 352 0 0 1 450.88 165.35" fill="none" stroke-width="96" stroke="url(#rose)" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M384.21 422.52 L512 512 L682.97 373.55" fill="none" stroke-width="52" stroke="url(#hands)" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M543.27 444.93 L404.65 742.2" fill="none" stroke-width="16" stroke="url(#second-hand)" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="512" r="36" fill="url(#second-hand)"/>
+  <circle cx="512" cy="512" r="14" fill="#ffffff"/>
+</svg>
